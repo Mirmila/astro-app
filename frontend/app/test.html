@@ -1,0 +1,203 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8" />
+  <title>Mapa Astral – Teste com Roda</title>
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <style>
+    body { font-family: system-ui, sans-serif; margin: 24px; line-height: 1.4; }
+    .card { border: 1px solid #ddd; padding: 16px; border-radius: 10px; margin-bottom: 16px; }
+    label { display:block; font-size: 12px; opacity: .7; margin-bottom: 6px; }
+    input { width: 100%; padding: 8px; border-radius: 8px; border: 1px solid #ccc; margin-bottom: 10px; }
+    button { padding: 10px 14px; border-radius: 8px; border: 0; background: black; color: white; font-weight: 600; cursor: pointer; }
+    pre { background: #111; color: #eee; padding: 12px; border-radius: 10px; overflow: auto; }
+    .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 14px; }
+    .row { display: grid; grid-template-columns: 1fr 1fr 2fr; gap: 10px; }
+  </style>
+</head>
+<body>
+  <h1>Mapa Astral — Teste do Backend com Roda</h1>
+
+  <div class="card">
+    <div class="row">
+      <div>
+        <label>Data (YYYY-MM-DD)</label>
+        <input id="date" value="2000-11-22" />
+      </div>
+      <div>
+        <label>Hora (HH:MM)</label>
+        <input id="time" value="22:33" />
+      </div>
+      <div>
+        <label>Cidade</label>
+        <input id="city" value="Goiânia, GO, Brasil" />
+      </div>
+    </div>
+    <button id="btn">Calcular</button>
+    <span id="err" style="color:#c00; margin-left:10px;"></span>
+  </div>
+
+  <div class="grid">
+    <div class="card">
+      <h3>Resumo</h3>
+      <div id="resumo"></div>
+    </div>
+    <div class="card">
+      <h3>Ângulos</h3>
+      <div id="angulos"></div>
+    </div>
+  </div>
+
+  <div class="card">
+    <h3>Roda (SVG)</h3>
+    <div id="wheel"></div>
+  </div>
+
+  <div class="card">
+    <h3>Planetas</h3>
+    <div id="planetas"></div>
+  </div>
+
+  <div class="card">
+    <h3>Casas</h3>
+    <div id="casas"></div>
+  </div>
+
+  <div class="card">
+    <h3>JSON bruto (debug)</h3>
+    <pre id="raw"></pre>
+  </div>
+
+  <script>
+    const BASE = "http://127.0.0.1:8000"; // sua API local
+
+    const $ = (id) => document.getElementById(id);
+    const date = $("date"), time = $("time"), city = $("city");
+    const btn = $("btn"), err = $("err");
+    const resumo = $("resumo"), planetas = $("planetas"), casas = $("casas"), angulos = $("angulos"), raw = $("raw");
+
+    function drawWheel(data) {
+      const wheel = document.getElementById("wheel");
+      wheel.innerHTML = ""; // limpa render anterior
+
+      // ---- helpers
+      const parseDeg = (s) => (typeof s === "string" ? parseFloat(s.replace("°","")) : Number(s));
+      const toXY = (deg, r, cx, cy) => {
+        const rad = ((-deg + 90) * Math.PI) / 180; // 0° em cima; aumenta sentido horário
+        return { x: cx + r * Math.cos(rad), y: cy - r * Math.sin(rad) };
+      };
+      const el = (name, attrs={}) => {
+        const n = document.createElementNS("http://www.w3.org/2000/svg", name);
+        for (const [k,v] of Object.entries(attrs)) n.setAttribute(k, String(v));
+        return n;
+      };
+
+      // ---- setup
+      const size = 520, cx = size/2, cy = size/2;
+      const rOuter = 220, rInner = 150;
+      const svg = el("svg", { width: size, height: size, viewBox: `0 0 ${size} ${size}` });
+      svg.style.background = "#f7f8fa";
+      svg.style.borderRadius = "12px";
+
+      // ---- círculos base
+      svg.appendChild(el("circle", { cx, cy, r: rOuter, fill: "none", stroke: "#999", "stroke-width": 1.2 }));
+      svg.appendChild(el("circle", { cx, cy, r: rInner, fill: "none", stroke: "#bbb", "stroke-width": 1 }));
+
+      // ---- divisões dos signos (cada 30°)
+      const signos = ["Áries","Touro","Gêmeos","Câncer","Leão","Virgem","Libra","Escorpião","Sagitário","Capricórnio","Aquário","Peixes"];
+      for (let i=0;i<12;i++) {
+        const base = i*30;
+        const p1 = toXY(base, rOuter, cx, cy), p2 = toXY(base, rInner, cx, cy);
+        svg.appendChild(el("line", { x1: p1.x, y1: p1.y, x2: p2.x, y2: p2.y, stroke: "#ddd", "stroke-width": 1 }));
+        const mid = toXY(base+15, (rOuter+rInner)/2, cx, cy);
+        const label = el("text", { x: mid.x, y: mid.y, "text-anchor": "middle", "dominant-baseline": "middle", fill: "#333", "font-size": 10 });
+        label.textContent = signos[i];
+        svg.appendChild(label);
+      }
+
+      // ---- casas
+      for (let i=1;i<=12;i++) {
+        const v = data.casas[`Casa ${i}`];
+        if (!v) continue;
+        const deg = parseDeg(v);
+        const p1 = toXY(deg, rOuter, cx, cy), p2 = toXY(deg, rInner-25, cx, cy);
+        svg.appendChild(el("line", { x1: p1.x, y1: p1.y, x2: p2.x, y2: p2.y, stroke: "#666", "stroke-width": 1.2 }));
+        const t = toXY(deg+5, rInner-35, cx, cy);
+        const label = el("text", { x: t.x, y: t.y, "text-anchor": "middle", "dominant-baseline": "middle", fill: "#222", "font-size": 10 });
+        label.textContent = i;
+        svg.appendChild(label);
+      }
+
+      // ---- ângulos (ASC/MC/DC/IC)
+      const angs = data.pontos_importantes || {};
+      for (const [k, obj] of Object.entries(angs)) {
+        const deg = parseDeg(obj.grau);
+        const p1 = toXY(deg, rOuter, cx, cy), p2 = toXY(deg, rOuter+18, cx, cy);
+        svg.appendChild(el("line", { x1: p1.x, y1: p1.y, x2: p2.x, y2: p2.y, stroke: "#111", "stroke-width": 2 }));
+        const t = toXY(deg, rOuter+28, cx, cy);
+        const label = el("text", { x: t.x, y: t.y, "text-anchor": "middle", fill: "#111", "font-size": 10 });
+        label.textContent = k.replace("_", " ");
+        svg.appendChild(label);
+      }
+
+      // ---- planetas
+      const abrevs = { "Sol":"Sol","Lua":"Lua","Mercúrio":"Me","Vênus":"Ve","Marte":"Ma","Júpiter":"Jú","Saturno":"Sa","Urano":"Ur","Netuno":"Ne","Plutão":"Pl" };
+      const ring = (rInner + rOuter)/2 + 10;
+      for (const [nome, obj] of Object.entries(data.planetas)) {
+        const deg = parseDeg(obj.grau);
+        const p = toXY(deg, ring, cx, cy);
+        svg.appendChild(el("circle", { cx: p.x, cy: p.y, r: 5, fill: "#111" }));
+        const label = el("text", { x: p.x, y: p.y-10, "text-anchor": "middle", fill: "#111", "font-size": 10 });
+        label.textContent = abrevs[nome] || nome[0];
+        svg.appendChild(label);
+      }
+
+      document.getElementById("wheel").appendChild(svg);
+    }
+
+    btn.onclick = async () => {
+      err.textContent = ""; resumo.textContent = ""; planetas.textContent = ""; casas.textContent = ""; angulos.textContent = ""; raw.textContent = ""; 
+      document.getElementById("wheel").innerHTML = "";
+      btn.disabled = true; btn.textContent = "Calculando…";
+      try {
+        const resp = await fetch(`${BASE}/mapa-astral`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ date: date.value, time: time.value, city: city.value })
+        });
+        if (!resp.ok) throw new Error(await resp.text());
+        const data = await resp.json();
+        raw.textContent = JSON.stringify(data, null, 2);
+
+        // Resumo
+        resumo.innerHTML = `
+          <div><b>Cidade:</b> ${data.localizacao.cidade}</div>
+          <div><b>UTC:</b> ${data.data_utc}</div>
+          <div><b>JD:</b> ${data.julian_day}</div>
+          <div><b>TZ:</b> ${data.localizacao.timezone}</div>
+        `;
+
+        // Ângulos
+        angulos.innerHTML = Object.entries(data.pontos_importantes)
+          .map(([k,v]) => `<div>${k}: ${v.signo} (${v.grau})</div>`).join("");
+
+        // Planetas
+        planetas.innerHTML = Object.entries(data.planetas)
+          .map(([k,v]) => `<div>${k}: ${v.signo} (${v.grau})</div>`).join("");
+
+        // Casas
+        casas.innerHTML = Object.entries(data.casas)
+          .map(([k,v]) => `<div>${k}: ${v}</div>`).join("");
+
+        // Roda
+        drawWheel(data);
+
+      } catch(e) {
+        err.textContent = e.message || "Erro ao consultar API";
+      } finally {
+        btn.disabled = false; btn.textContent = "Calcular";
+      }
+    };
+  </script>
+</body>
+</html>
